@@ -53,7 +53,7 @@ Run on 2026-11-29 with Trivy 0.76.2 (vulnerability DB updated 2026-11-30 01:09 U
 | CISA KEV | CVE-2023-4911 (glibc) on 2 images | none |
 | Fixable now | 443 | 28 |
 | Baseline compliance | 57.1% | 71.4% |
-| Closed since previous run | | 798 |
+| Closed since previous run | n/a (first scan) | 798 |
 
 - **Prioritization:** 1,381 raw findings came down to 14 P1 items. They are the KEV-listed glibc flaw on both images, fixable criticals in libexpat, GnuTLS, and Kerberos plus PyYAML on exposed assets, and the unapproved cleartext HTTP port (Nmap `-sV`: Python SimpleHTTPServer 0.6 on 8080).
 - **Remediation:** moving the bases from Debian 11 to Debian 12 and updating the pins closed 798 findings and every P1. The setgid `/usr/bin/wall` left with Debian 11, which raised baseline compliance.
