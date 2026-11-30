@@ -67,5 +67,3 @@ Results change as the vulnerability database updates.
 - No authenticated host scanning, no agents, no Windows endpoints, no network devices. Enterprise tools (Defender, Tanium, Rapid7, Qualys, SCCM, Intune) do this at scale.
 - The baseline is a hand-written subset mapped to NIST SP 800-53. It is not an official DISA STIG or CIS profile, and it does not consume SCAP content (no OpenSCAP).
 - Nmap runs as an unprivileged connect scan (`-sT`) on the lab range only. No SYN scans, OS detection, or NSE scripts.
-- No ticketing integration, SLA clocks, or MTTR. Runs are labeled snapshots, not timestamps over weeks.
-- No dashboard. The report is Markdown.
