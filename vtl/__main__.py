@@ -1,0 +1,79 @@
+"""CLI: python -m vtl scan --run before|after | triage | report"""
+
+import argparse
+import asyncio
+import json
+import tomllib
+from pathlib import Path
+
+from . import baseline, portscan, registry, report, store, trivy
+from .prioritize import load_kev, prioritize
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"
+
+
+def scan(run_label: str, inventory: Path) -> None:
+    assets = tomllib.loads(inventory.read_text())["asset"]
+    kev = load_kev(DATA / "kev.json")
+    db = store.connect(DATA / "vtl.db")
+    run_id = store.start_run(db, run_label)
+    all_findings, exposure, baseline_results = [], {}, []
+    for a in assets:
+        exposure[a["name"]] = a.get("exposed", False)
+        report.OWNERS[a["name"]] = a.get("owner", "")
+        if a["kind"] in ("image", "deps"):
+            target = a[run_label] if a["kind"] == "image" else str(ROOT / a[run_label])
+            raw = trivy.run_trivy(a["kind"], target, DATA / "raw" / run_label / f"{a['name']}.json")
+            found = trivy.parse(a["name"], raw)
+            if a["kind"] == "image":
+                fs = registry.pull(target)
+                results, base_findings = baseline.evaluate(a["name"], fs)
+                baseline_results += results
+                found += base_findings
+        elif a["kind"] == "ports":
+            allowed = set(a.get("allowed", []))
+            nmap = portscan.nmap_binary()
+            if nmap:
+                xml = portscan.run_nmap(nmap, a["host"], a["ports"], DATA / "raw" / run_label / f"{a['name']}-nmap.xml")
+                found = portscan.nmap_findings(a["name"], portscan.parse_nmap(xml), allowed)
+            else:  # fallback: built-in TCP connect scan with banner grab
+                open_ports = asyncio.run(portscan.scan(a["host"], portscan.parse_ports(a["ports"])))
+                found = portscan.findings(a["name"], a["host"], open_ports, allowed)
+        else:
+            raise ValueError(a["kind"])
+        print(f"{run_label}: {a['name']}: {len(found)} findings")
+        all_findings += found
+    prios = {f.key: prioritize(f, exposure[f.asset], kev) for f in all_findings}
+    store.record(db, run_id, {a["name"] for a in assets}, all_findings, prios)
+    store.record_baseline(db, run_id, baseline_results)
+    (DATA / f"owners.json").write_text(json.dumps(report.OWNERS))
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="vtl")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("scan")
+    s.add_argument("--run", required=True, choices=["before", "after"])
+    s.add_argument("--inventory", type=Path, default=ROOT / "targets" / "inventory.toml")
+    t = sub.add_parser("triage")
+    t.add_argument("--limit", type=int, default=10)
+    sub.add_parser("report")
+    args = p.parse_args()
+
+    if args.cmd == "scan":
+        scan(args.run, args.inventory)
+    elif args.cmd == "triage":
+        from . import triage
+        print(triage.run(store.connect(DATA / "vtl.db"), args.limit))
+    elif args.cmd == "report":
+        owners = DATA / "owners.json"
+        if owners.exists():
+            report.OWNERS.update(json.loads(owners.read_text()))
+        out = ROOT / "reports" / "report.md"
+        out.write_text(report.render(store.connect(DATA / "vtl.db")))
+        print(out)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,36 @@
+# Asset inventory. Each scan run ("before", "after") names what each asset looks like at that point.
+# Images are scanned straight from the registry: no Docker daemon needed.
+
+[[asset]]
+name = "web-api"
+kind = "image"
+owner = "App team"
+exposed = true            # reachable from users; raises priority of fixable criticals
+before = "python:3.9.16-slim-bullseye"
+after = "python:3.12-slim-bookworm"
+
+[[asset]]
+name = "worker"
+kind = "image"
+owner = "Data team"
+exposed = false
+before = "debian:11.6-slim"
+after = "debian:12-slim"
+
+[[asset]]
+name = "sample-app-deps"
+kind = "deps"
+owner = "App team"
+exposed = true
+before = "targets/sample-app/requirements.txt"
+after = "targets/sample-app/requirements-remediated.txt"
+
+[[asset]]
+name = "lab-host"
+kind = "ports"
+owner = "IT Operations"
+exposed = false
+host = "127.0.0.1"
+ports = "8000-8100"   # the lab range only, so the scan never enumerates the rest of the machine
+# Ports this host is approved to expose. Anything else open is a finding.
+allowed = [8443]

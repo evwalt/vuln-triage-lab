@@ -1,0 +1,8 @@
+# Deliberately outdated pins: the "before" state of a small Flask service.
+flask==1.1.2
+jinja2==2.11.2
+werkzeug==1.0.1
+requests==2.25.0
+urllib3==1.26.4
+pyyaml==5.3.1
+cryptography==3.3.1
