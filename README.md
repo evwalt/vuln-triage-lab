@@ -39,7 +39,7 @@ scripts/demo.sh                  # before scan, remediation, after scan, report
 .venv/bin/python scripts/measure.py
 ```
 
-`demo.sh` starts a cleartext HTTP service on 127.0.0.1:8080 (the unapproved port), scans the "before" state, stops the service, and rescans the "after" state, where each image moves to its patched base and the dependency pins move to current releases. AI triage runs only when Anthropic credentials are configured: `ANTHROPIC_API_KEY=... .venv/bin/python -m vtl triage`. The model is `claude-opus-5-5` by default, overridable with `VTL_MODEL`.
+`demo.sh` starts a cleartext HTTP service on 127.0.0.1:8080 (the unapproved port), scans the "before" state, stops the service, and rescans the "after" state, where each image moves to its patched base and the dependency pins move to current releases. AI triage runs with `.venv/bin/python -m vtl triage`. It uses the Anthropic API when `ANTHROPIC_API_KEY` is set, and otherwise the Claude Code CLI (`claude -p` with the same JSON schema and no tools). The model is `claude-opus-5-5` by default, overridable with `VTL_MODEL`.
 
 ## Measured results
 
@@ -63,7 +63,7 @@ Results change as the vulnerability database updates.
 
 ## Not built
 
-- AI triage has not been run against the live API in this repo yet, because no credentials were configured. Its schema validation is covered by tests.
+- AI triage has run through the Claude Code CLI, not the API path. In the 2026-11-30 run, 8 findings passed validation and 6 were rejected; the logged rejections were answers over the field length limits, which the API schema doesn't set, so Pydantic catches them.
 - No authenticated host scanning, no agents, no Windows endpoints, no network devices. Enterprise tools (Defender, Tanium, Rapid7, Qualys, SCCM, Intune) do this at scale.
 - The baseline is a hand-written subset mapped to NIST SP 800-53. It is not an official DISA STIG or CIS profile, and it does not consume SCAP content (no OpenSCAP).
 - Nmap runs as an unprivileged connect scan (`-sT`) on the lab range only. No SYN scans, OS detection, or NSE scripts.

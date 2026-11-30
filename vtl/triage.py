@@ -8,7 +8,10 @@ is a draft for an analyst to approve, never an automatic exception.
 
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
+import sys
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -59,32 +62,66 @@ def candidates(db: sqlite3.Connection, limit: int) -> list[sqlite3.Row]:
         ORDER BY f.priority, f.severity LIMIT ?""", (limit,)).fetchall()
 
 
-def run(db: sqlite3.Connection, limit: int = 10) -> dict:
-    import anthropic  # imported here so scans and tests run without the SDK configured
+def _ask_api(client, finding: dict) -> tuple[str, str] | None:
+    response = client.messages.create(
+        model=MODEL,
+        max_tokens=2000,
+        system=SYSTEM,
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
+        messages=[{"role": "user", "content": json.dumps(finding)}],
+    )
+    if response.stop_reason != "end_turn":
+        return None
+    return response.model, next((b.text for b in response.content if b.type == "text"), "")
 
-    client = anthropic.Anthropic()
+
+def _ask_cli(finding: dict) -> tuple[str, str] | None:
+    # Fallback when no API key is configured: the Claude Code CLI in print mode, which
+    # enforces the same JSON schema and runs with no tools.
+    proc = subprocess.run(
+        ["claude", "-p", "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
+         "--model", MODEL, "--system-prompt", SYSTEM, "--tools", "", "--no-session-persistence",
+         json.dumps(finding)],
+        capture_output=True, text=True, timeout=300,
+    )
+    try:
+        out = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+    if out.get("is_error") or out.get("structured_output") is None:
+        return None
+    return MODEL + " (claude-cli)", json.dumps(out["structured_output"])
+
+
+def run(db: sqlite3.Connection, limit: int = 10) -> dict:
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        import anthropic  # imported here so scans and tests run without the SDK configured
+
+        client = anthropic.Anthropic()
+        ask = lambda finding: _ask_api(client, finding)  # noqa: E731
+    elif shutil.which("claude"):
+        ask = _ask_cli
+    else:
+        raise SystemExit("AI triage needs ANTHROPIC_API_KEY or the claude CLI on PATH.")
+
     done, rejected = 0, 0
     for row in candidates(db, limit):
         finding = {k: row[k] for k in ("asset", "rule_id", "severity", "title", "package",
                                          "installed", "detail", "priority_reason")}
-        response = client.messages.create(
-            model=MODEL,
-            max_tokens=2000,
-            system=SYSTEM,
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
-            messages=[{"role": "user", "content": json.dumps(finding)}],
-        )
-        if response.stop_reason != "end_turn":
+        answer = ask(finding)
+        if answer is None:
+            print(f"rejected {row['key']}: no structured answer", file=sys.stderr)
             rejected += 1
             continue
-        text = next((b.text for b in response.content if b.type == "text"), "")
+        model, text = answer
         try:
             t = validate(text)
-        except (ValidationError, ValueError):
+        except (ValidationError, ValueError) as e:
+            print(f"rejected {row['key']}: {str(e).splitlines()[0:3]}", file=sys.stderr)
             rejected += 1
             continue
         db.execute("INSERT OR REPLACE INTO triage(key, model, payload) VALUES (?,?,?)",
-                   (row["key"], response.model, t.model_dump_json()))
+                   (row["key"], model, t.model_dump_json()))
         db.commit()
         done += 1
     return {"triaged": done, "rejected": rejected}
