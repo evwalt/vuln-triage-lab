@@ -1,4 +1,4 @@
-"""CLI: python -m vtl scan --run before|after | triage | report"""
+"""CLI: python -m vtl scan --run before|after | triage | report | import-nessus | siem"""
 
 import argparse
 import asyncio
@@ -6,7 +6,7 @@ import json
 import tomllib
 from pathlib import Path
 
-from . import baseline, portscan, registry, report, store, trivy
+from . import baseline, nessus, portscan, registry, report, siem, store, trivy
 from .prioritize import load_kev, prioritize
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,6 +50,23 @@ def scan(run_label: str, inventory: Path) -> None:
     (DATA / f"owners.json").write_text(json.dumps(report.OWNERS))
 
 
+def import_nessus(path: Path, run_label: str, inventory: Path, db_path: Path) -> None:
+    """Record a Tenable Nessus export as a run, with coverage gaps against the host inventory."""
+    hosts_cfg = tomllib.loads(inventory.read_text())["host"]
+    expected = [h["name"] for h in hosts_cfg]
+    exposed = {h["name"]: h.get("exposed", False) for h in hosts_cfg}
+    hosts, found = nessus.parse(path)
+    found += nessus.coverage(hosts, expected)
+    kev = load_kev(DATA / "kev.json")
+    db = store.connect(db_path)
+    run_id = store.start_run(db, run_label)
+    prios = {f.key: prioritize(f, exposed.get(f.asset, False), kev) for f in found}
+    store.record(db, run_id, {h["name"] for h in hosts} | set(expected), found, prios)
+    creds = sum(h["credentialed"] for h in hosts)
+    print(f"{run_label}: {len(hosts)} hosts ({creds} credentialed), {len(found)} findings, "
+          f"{sum(p == 'P1' for p, _ in prios.values())} P1")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="vtl")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -59,6 +76,16 @@ def main() -> None:
     t = sub.add_parser("triage")
     t.add_argument("--limit", type=int, default=10)
     sub.add_parser("report")
+    n = sub.add_parser("import-nessus")
+    n.add_argument("file", type=Path)
+    n.add_argument("--run", required=True)
+    n.add_argument("--inventory", type=Path, default=ROOT / "targets" / "nessus" / "inventory.toml")
+    n.add_argument("--db", type=Path, default=DATA / "nessus.db")
+    e = sub.add_parser("siem")
+    e.add_argument("--run", required=True)
+    e.add_argument("--db", type=Path, default=DATA / "vtl.db")
+    e.add_argument("--out", type=Path)
+    e.add_argument("--url", help="HTTP collector; token from VTL_SIEM_TOKEN")
     args = p.parse_args()
 
     if args.cmd == "scan":
@@ -66,6 +93,15 @@ def main() -> None:
     elif args.cmd == "triage":
         from . import triage
         print(triage.run(store.connect(DATA / "vtl.db"), args.limit))
+    elif args.cmd == "import-nessus":
+        import_nessus(args.file, args.run, args.inventory, args.db)
+    elif args.cmd == "siem":
+        evts = siem.events(store.connect(args.db), args.run)
+        out = args.out or DATA / "siem" / f"{args.db.stem}-{args.run}.jsonl"
+        siem.write_jsonl(evts, out)
+        print(f"{len(evts)} events -> {out}")
+        if args.url:
+            print(f"POST {args.url}: HTTP {siem.post(evts, args.url)}")
     elif args.cmd == "report":
         owners = DATA / "owners.json"
         if owners.exists():

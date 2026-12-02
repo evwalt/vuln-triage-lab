@@ -1,0 +1,22 @@
+# Expected hosts for the Nessus import demo (synthetic). printer-3f is deliberately absent
+# from the inventory; nas-02 is inventoried but missing from the "before" scan.
+
+[[host]]
+name = "win-fs01"
+owner = "Northern Infrastructure"
+exposed = false
+
+[[host]]
+name = "ws-north-12"
+owner = "Northern Desktop Support"
+exposed = false
+
+[[host]]
+name = "sw-core-01"
+owner = "Network Team"
+exposed = true
+
+[[host]]
+name = "nas-02"
+owner = "Northern Infrastructure"
+exposed = false

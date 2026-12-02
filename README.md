@@ -18,7 +18,9 @@ Scanners produce thousands of findings. The job is deciding which few to fix fir
    - P4 means the routine patch cycle.
 3. **Tracks** findings in SQLite across runs (`vtl/store.py`). A finding missing from a later scan of the same asset is marked fixed in that run, which gives closed and new counts per run. An exceptions table records risk acceptances with a compensating control, an approver, and an expiry date.
 4. **Triages with AI** (`vtl/triage.py`) the P1 to P3 findings that have no vendor fix. Claude drafts a risk summary, the exploit precondition, a compensating control, and a recommended action. The API constrains the output to a JSON schema, and Pydantic validates it again before anything is stored. Output is a draft for an analyst, never an automatic exception.
-5. **Reports** (`reports/report.md`): open findings by severity and priority, KEV count, fixable count, baseline compliance, closed and new findings since the last run, a per-asset table with owners, the P1 list, baseline evidence, draft triage, and exceptions awaiting approval.
+5. **Imports Tenable Nessus exports** (`vtl/nessus.py`, `python -m vtl import-nessus FILE --run LABEL`): reads `.nessus` (NessusClientData_v2) files into the same KEV prioritization and run tracking, one finding per CVE (or per plugin when no CVE is listed), skipping informational items. It also checks scan coverage against a host inventory (`targets/nessus/inventory.toml`) and records each gap as a finding: an inventoried host missing from the scan, a host scanned without credentials, or a host the scan found that no inventory lists (an unmanaged asset).
+6. **Exports to a SIEM** (`vtl/siem.py`, `python -m vtl siem --run LABEL [--url URL]`): writes one JSON event per finding that is new, still open, or closed in the run, with priority, KEV status, fix availability, and exception status, to a `.jsonl` file. With `--url`, it POSTs the events as NDJSON to an HTTP collector, with a bearer token from `VTL_SIEM_TOKEN`.
+7. **Reports** (`reports/report.md`): open findings by severity and priority, KEV count, fixable count, baseline compliance, closed and new findings since the last run, a per-asset table with owners, the P1 list, baseline evidence, draft triage, and exceptions awaiting approval.
 
 ## Design decisions
 
@@ -61,9 +63,28 @@ Run on 2026-11-29 with Trivy 0.76.2 (vulnerability DB updated 2026-11-30 01:09 U
 
 Results change as the vulnerability database updates.
 
+### Nessus import and SIEM export (synthetic sample)
+
+`targets/nessus/sample-before.nessus` and `sample-after.nessus` are **synthetic** files in the Nessus v2 export format, written to exercise the importer. They are not output from a real Nessus scan. They model four Northern-site hosts (a Windows server, a Windows workstation, a Cisco switch, and a printer) with real CISA KEV CVEs. Run on 2026-12-01:
+
+| | Before | After |
+|---|---|---|
+| Hosts scanned with credentials | 2 of 4 | 4 of 4 |
+| P1 (fix now) | 4 (PrintNightmare, Zerologon, EternalBlue, Cisco IOS XE Web UI) | 0 |
+| Coverage gaps | 3: one host never scanned, one uncredentialed, one unmanaged printer | 1: the unmanaged printer, still open until verified removed |
+| SIEM events | 10 new | 6 closed, 4 open |
+
+```sh
+.venv/bin/python -m vtl import-nessus targets/nessus/sample-before.nessus --run before
+.venv/bin/python -m vtl siem --run before --db data/nessus.db
+.venv/bin/python -m vtl import-nessus targets/nessus/sample-after.nessus --run after
+.venv/bin/python -m vtl siem --run after --db data/nessus.db
+```
+
 ## Not built
 
 - AI triage has run through the Claude Code CLI, not the API path. In the 2026-11-30 run, 8 findings passed validation and 6 were rejected; the logged rejections were answers over the field length limits, which the API schema doesn't set, so Pydantic catches them.
-- No authenticated host scanning, no agents, no Windows endpoints, no network devices. Enterprise tools (Defender, Tanium, Rapid7, Qualys, SCCM, Intune) do this at scale.
+- No authenticated host scanning of its own, no agents. Windows endpoints and network devices appear only through imported Nessus exports, and the included exports are synthetic. Enterprise tools (Tenable, Defender, Tanium, Rapid7, Qualys, SCCM, Intune) do the scanning at scale.
+- The SIEM export is a JSON event feed tested against a local HTTP collector. It has not been connected to a live SIEM such as Microsoft Sentinel or Splunk.
 - The baseline is a hand-written subset mapped to NIST SP 800-53. It is not an official DISA STIG or CIS profile, and it does not consume SCAP content (no OpenSCAP).
 - Nmap runs as an unprivileged connect scan (`-sT`) on the lab range only. No SYN scans, OS detection, or NSE scripts.

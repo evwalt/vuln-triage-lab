@@ -163,3 +163,65 @@ def test_nmap_xml_flags_unapproved_cleartext_and_skips_approved_tls():
     assert len(out) == 1
     assert out[0].rule_id == "unapproved-open-port" and out[0].severity == "HIGH"
     assert "SimpleHTTPServer 0.6" in out[0].installed
+
+
+# --- Tenable Nessus import and SIEM export ----------------------------------
+
+NESSUS = Path(__file__).resolve().parent.parent / "targets" / "nessus"
+
+
+def test_nessus_parse_maps_severity_skips_info_and_marks_fixable():
+    from vtl import nessus
+    hosts, found = nessus.parse(NESSUS / "sample-before.nessus")
+    assert {h["name"] for h in hosts} == {"win-fs01", "ws-north-12", "sw-core-01", "printer-3f"}
+    assert not any(x.rule_id == "NESSUS-19506" for x in found)  # severity 0 skipped
+    spooler = next(x for x in found if x.rule_id == "CVE-2021-34527")
+    assert spooler.severity == "CRITICAL" and spooler.fixable and spooler.package == "win-fs01:445/tcp"
+    signing = next(x for x in found if x.rule_id == "NESSUS-900003")
+    assert signing.severity == "MEDIUM" and not signing.fixable
+
+
+def test_nessus_coverage_flags_missing_uncredentialed_and_unmanaged_hosts():
+    from vtl import nessus
+    hosts, _ = nessus.parse(NESSUS / "sample-before.nessus")
+    gaps = {(g.asset, g.rule_id) for g in nessus.coverage(hosts, ["win-fs01", "ws-north-12", "sw-core-01", "nas-02"])}
+    assert gaps == {("nas-02", "not-scanned"), ("ws-north-12", "uncredentialed-scan"),
+                    ("printer-3f", "unmanaged-asset")}
+
+
+def test_siem_events_track_new_open_and_closed(tmp_path):
+    from vtl import siem
+    db = store.connect(tmp_path / "s.db")
+    r1 = store.start_run(db, "before")
+    a, b = f(rule_id="CVE-A", asset="h"), f(rule_id="CVE-B", asset="h")
+    store.record(db, r1, {"h"}, [a, b], {a.key: ("P1", "in CISA KEV"), b.key: ("P2", "x")})
+    assert {e["Status"] for e in siem.events(db, "before")} == {"new"}
+    r2 = store.start_run(db, "after")
+    store.record(db, r2, {"h"}, [b], {b.key: ("P2", "x")})
+    by_rule = {e["RuleId"]: e for e in siem.events(db, "after")}
+    assert by_rule["CVE-A"]["Status"] == "closed" and by_rule["CVE-A"]["KnownExploited"]
+    assert by_rule["CVE-B"]["Status"] == "open"
+
+
+def test_siem_post_sends_ndjson_with_bearer_token(monkeypatch):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from vtl import siem
+    got = {}
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            got["auth"] = self.headers.get("Authorization")
+            got["body"] = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            self.send_response(202)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.handle_request, daemon=True).start()
+    monkeypatch.setenv("VTL_SIEM_TOKEN", "t0k")
+    status = siem.post([{"RuleId": "CVE-A"}, {"RuleId": "CVE-B"}], f"http://127.0.0.1:{srv.server_port}/ingest")
+    srv.server_close()
+    assert status == 202 and got["auth"] == "Bearer t0k"
+    assert [json.loads(l)["RuleId"] for l in got["body"].splitlines()] == ["CVE-A", "CVE-B"]
