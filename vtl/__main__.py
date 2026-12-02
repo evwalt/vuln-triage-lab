@@ -1,4 +1,4 @@
-"""CLI: python -m vtl scan --run before|after | triage | report | import-nessus | assess-windows | servicenow | aging | siem"""
+"""CLI: python -m vtl scan --run before|after | triage | report | import-nessus | assess-windows | servicenow | aging | siem | detect"""
 
 import argparse
 import asyncio
@@ -122,6 +122,9 @@ def main() -> None:
     e.add_argument("--db", type=Path, default=DATA / "vtl.db")
     e.add_argument("--out", type=Path)
     e.add_argument("--url", help="HTTP collector; token from VTL_SIEM_TOKEN")
+    d = sub.add_parser("detect")
+    d.add_argument("events", type=Path, nargs="+", help="SIEM .jsonl feeds from `vtl siem`")
+    d.add_argument("--rules", type=Path, default=ROOT / "detections" / "rules.toml")
     args = p.parse_args()
 
     if args.cmd == "scan":
@@ -146,6 +149,14 @@ def main() -> None:
         print(f"{len(evts)} events -> {out}")
         if args.url:
             print(f"POST {args.url}: HTTP {siem.post(evts, args.url)}")
+    elif args.cmd == "detect":
+        from . import detect
+        for path in args.events:
+            res = detect.compare(args.rules, detect.read_jsonl(path))
+            b, t = res["baseline"], res["tuned"]
+            print(f"{path.name}: baseline {b['alerts']} alerts, tuned {t['alerts']} alerts; "
+                  f"open P1 findings {t['required']}, missed by tuned rules {len(t['missed'])}")
+            print(f"  tuned by rule: {t['by_rule']}")
     elif args.cmd == "report":
         owners = DATA / "owners.json"
         if owners.exists():

@@ -96,3 +96,16 @@ Results change as the vulnerability database updates.
 - The SIEM export is a JSON event feed tested against a local HTTP collector. It has not been connected to a live SIEM such as Microsoft Sentinel or Splunk.
 - The baseline is a hand-written subset mapped to NIST SP 800-53. It is not an official DISA STIG or CIS profile, and it does not consume SCAP content (no OpenSCAP).
 - Nmap runs as an unprivileged connect scan (`-sT`) on the lab range only. No SYN scans, OS detection, or NSE scripts.
+
+## Detection rules and alert tuning
+
+`detections/rules.toml` holds SIEM-style detection rules over the event feed that `vtl siem` exports: open CISA KEV findings, open high-priority findings, unapproved network services, scan coverage gaps, and new baseline failures. Each tuned rule keeps its first, untuned version for comparison. `python -m vtl detect <feed.jsonl>...` runs both sets and checks that tuning dropped no event that must alert (every open P1 finding). Each finding raises at most one alert, from the most severe matching rule.
+
+Results on this lab's feeds (`reports/detect.txt`):
+
+| Feed | Untuned alerts | Tuned alerts | Open P1 findings missed |
+|---|---|---|---|
+| Container images, after remediation | 143 | 12 | 0 of 0 |
+| Nessus import, before remediation | 8 | 7 | 0 of 4 (all CISA KEV) |
+
+The main change: "any open high or critical finding" became "open P1 or P2 finding with a fix available", so that unfixable and low-priority findings stay in the aging report instead of the alert queue. Not built: rules over authentication or network logs (this lab has none), and alert delivery to a real SIEM.

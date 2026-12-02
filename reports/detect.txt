@@ -1,0 +1,8 @@
+vtl-before.jsonl: baseline 141 alerts, tuned 19 alerts; open P1 findings 0, missed by tuned rules 0
+  tuned by rule: {'high-severity-open': 12, 'baseline-drift': 7}
+vtl-after.jsonl: baseline 143 alerts, tuned 12 alerts; open P1 findings 0, missed by tuned rules 0
+  tuned by rule: {'high-severity-open': 12}
+nessus-before.jsonl: baseline 8 alerts, tuned 7 alerts; open P1 findings 4, missed by tuned rules 0
+  tuned by rule: {'kev-open': 4, 'scan-coverage-gap': 3}
+nessus-after.jsonl: baseline 2 alerts, tuned 1 alerts; open P1 findings 0, missed by tuned rules 0
+  tuned by rule: {'scan-coverage-gap': 1}

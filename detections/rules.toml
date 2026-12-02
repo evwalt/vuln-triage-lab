@@ -1,0 +1,49 @@
+# Detection rules over the SIEM vulnerability event feed (vtl siem output).
+# Each rule matches events where every condition holds. A list value means "any of".
+# "baseline" rules are the first, untuned version kept for comparison; "tuned" rules
+# are what runs. Tuning notes explain each change.
+
+[[rule]]
+id = "kev-open"
+version = "tuned"
+severity = "critical"
+title = "Known exploited vulnerability (CISA KEV) is open"
+match = { KnownExploited = true, Status = ["new", "open"], Exception = false }
+
+[[rule]]
+id = "high-severity-open"
+version = "baseline"
+severity = "high"
+title = "High or critical finding is open"
+match = { Severity = ["HIGH", "CRITICAL"], Status = ["new", "open"] }
+
+[[rule]]
+id = "high-severity-open"
+version = "tuned"
+severity = "high"
+title = "Fixable P1 or P2 finding is open"
+# Tuning: alert only where the triage priority (KEV, exposure, severity) says act now
+# and a fix exists; unfixable and low-priority findings stay in the aging report.
+match = { Priority = ["P1", "P2"], FixAvailable = true, Status = ["new", "open"], Exception = false }
+
+[[rule]]
+id = "unapproved-port"
+version = "tuned"
+severity = "high"
+title = "Network service open outside the approved list"
+match = { Source = "ports", Status = ["new", "open"] }
+
+[[rule]]
+id = "scan-coverage-gap"
+version = "tuned"
+severity = "medium"
+title = "Inventoried host missing from the scan"
+match = { Source = "coverage", Status = ["new", "open"] }
+
+[[rule]]
+id = "baseline-drift"
+version = "tuned"
+severity = "medium"
+title = "New configuration baseline failure"
+# Tuning: only new failures alert; known open failures are tracked as findings.
+match = { Source = ["baseline", "image-config", "windows"], Status = "new" }

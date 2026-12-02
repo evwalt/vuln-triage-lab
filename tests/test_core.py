@@ -302,3 +302,49 @@ def test_aging_flags_overdue_by_priority_sla(tmp_path):
     items = {i["rule"]: i for i in aging.rows(db, {"h": "Ops"}, as_of=later)}
     assert items["CVE-A"]["overdue"] and not items["CVE-B"]["overdue"]
     assert "| Ops | 2 | 1 | 0 | 1 | 20 |" in aging.render(list(items.values()))
+
+
+# --- detection rules ---------------------------------------------------------
+
+from vtl import detect
+
+RULES = Path(__file__).resolve().parent.parent / "detections" / "rules.toml"
+
+
+def ev(**kw):
+    base = dict(Asset="a", RuleId="CVE-1", Source="trivy-os", Severity="HIGH", Priority="P3",
+                Status="open", KnownExploited=False, FixAvailable=True, Exception=False)
+    return {**base, **kw}
+
+
+def test_tuned_rules_drop_low_priority_high_severity_noise():
+    events = [ev(), ev(RuleId="CVE-2", Severity="CRITICAL", Priority="P4")]
+    res = detect.compare(RULES, events)
+    assert res["baseline"]["alerts"] == 2 and res["tuned"]["alerts"] == 0
+
+
+def test_tuned_rules_keep_every_open_p1():
+    events = [ev(RuleId="CVE-2021-44228", Priority="P1", KnownExploited=True, Severity="LOW"),
+              ev(RuleId="CVE-9", Priority="P1", Severity="CRITICAL")]
+    res = detect.compare(RULES, events)
+    assert res["tuned"]["missed"] == [] and res["tuned"]["required"] == 2
+
+
+def test_closed_and_excepted_findings_do_not_alert():
+    events = [ev(Priority="P1", KnownExploited=True, Status="closed"),
+              ev(Priority="P1", KnownExploited=True, Exception=True)]
+    assert detect.run(detect.load_rules(RULES, "tuned"), events) == []
+
+
+def test_coverage_gap_and_new_baseline_failure_alert():
+    events = [ev(Source="coverage", Priority="P3", Status="new"),
+              ev(Source="baseline", Priority="P4", Status="new"),
+              ev(Source="baseline", Priority="P4", Status="open")]
+    ids = sorted(a["RuleId"] for a in detect.run(detect.load_rules(RULES, "tuned"), events))
+    assert ids == ["baseline-drift", "scan-coverage-gap"]
+
+
+def test_kev_finding_raises_one_alert_not_two():
+    events = [ev(Priority="P1", KnownExploited=True, Severity="CRITICAL")]
+    alerts = detect.run(detect.load_rules(RULES, "tuned"), events)
+    assert [a["RuleId"] for a in alerts] == ["kev-open"]
