@@ -40,6 +40,6 @@ def prioritize(f: Finding, exposed: bool, kev: dict[str, dict]) -> tuple[str, st
         return "P2", "high or critical, fix available"
     if sev >= 3:
         return "P3", "high or critical, no fix yet: track and apply compensating control"
-    if f.source in ("baseline", "image-config") and sev >= 2:
+    if f.source in ("baseline", "image-config", "windows-baseline") and sev >= 2:
         return "P3", "configuration deviation from baseline"
     return "P4", "low risk or no fix: fix in routine patch cycle"

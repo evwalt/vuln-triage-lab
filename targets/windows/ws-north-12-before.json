@@ -1,0 +1,19 @@
+{
+  "_note": "SYNTHETIC export in the shape scripts/collect-windows.ps1 writes; not from a real host.",
+  "host": "ws-north-12",
+  "os": "Microsoft Windows 10 Enterprise",
+  "collected_at": "2026-12-01T20:00:00Z",
+  "min_password_length": 8,
+  "lockout_threshold": 0,
+  "guest_enabled": false,
+  "smb1_enabled": true,
+  "firewall_enabled": {
+    "Domain": true,
+    "Private": true,
+    "Public": false
+  },
+  "rdp_nla_required": false,
+  "llmnr_disabled": false,
+  "defender_realtime": true,
+  "bitlocker_os_protection": "Off"
+}

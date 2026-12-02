@@ -225,3 +225,80 @@ def test_siem_post_sends_ndjson_with_bearer_token(monkeypatch):
     srv.server_close()
     assert status == 202 and got["auth"] == "Bearer t0k"
     assert [json.loads(l)["RuleId"] for l in got["body"].splitlines()] == ["CVE-A", "CVE-B"]
+
+
+# --- Windows baseline, ServiceNow ticketing, aging --------------------------
+
+WIN = Path(__file__).resolve().parent.parent / "targets" / "windows"
+
+
+def test_windows_baseline_fails_weak_settings_and_passes_hardened():
+    from vtl import windows
+    host, res, found = windows.evaluate(WIN / "ws-north-12-before.json")
+    assert host == "ws-north-12"
+    assert {x.rule_id for x in found} == {"WIN-01", "WIN-02", "WIN-04", "WIN-05", "WIN-06", "WIN-07", "WIN-09"}
+    _, res, found = windows.evaluate(WIN / "ws-north-12-after.json")
+    assert not found and all(r["status"] == "pass" for r in res)
+
+
+def test_record_with_sources_never_closes_other_scanners_findings(tmp_path):
+    db = store.connect(tmp_path / "s.db")
+    r1 = store.start_run(db, "before")
+    w, n = f(asset="h", source="windows-baseline", rule_id="WIN-04"), f(asset="h", source="nessus", rule_id="CVE-N")
+    store.record(db, r1, {"h"}, [w, n], {w.key: ("P2", "x"), n.key: ("P2", "x")})
+    r2 = store.start_run(db, "after")
+    store.record(db, r2, {"h"}, [], {}, sources={"nessus"})
+    fixed = {r["source"] for r in db.execute("SELECT source FROM findings WHERE fixed_run IS NOT NULL")}
+    assert fixed == {"nessus"}
+
+
+def test_servicenow_opens_once_and_resolves_on_verified_fix(tmp_path):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from vtl import servicenow
+    calls = []
+
+    class H(BaseHTTPRequestHandler):
+        def _reply(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append((self.command, self.path, body))
+            out = json.dumps({"result": {"sys_id": f"s{len(calls)}", "number": f"INC{len(calls):07d}"}}).encode()
+            self.send_response(201 if self.command == "POST" else 200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        do_POST = do_PATCH = _reply
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    db = store.connect(tmp_path / "s.db")
+    r1 = store.start_run(db, "before")
+    p1, p3 = f(asset="h", rule_id="CVE-K"), f(asset="h", rule_id="CVE-L")
+    store.record(db, r1, {"h"}, [p1, p3], {p1.key: ("P1", "in CISA KEV"), p3.key: ("P3", "x")})
+    assert servicenow.sync(db, "before", url, {"h": "Northern Infrastructure"}) == {"opened": 1, "resolved": 0}
+    assert servicenow.sync(db, "before", url, {}) == {"opened": 0, "resolved": 0}  # no duplicates
+    r2 = store.start_run(db, "after")
+    store.record(db, r2, {"h"}, [p3], {p3.key: ("P3", "x")})
+    assert servicenow.sync(db, "after", url, {}) == {"opened": 0, "resolved": 1}
+    srv.shutdown()
+    post, patch = calls[0], calls[-1]
+    assert post[0] == "POST" and post[1] == "/api/now/table/incident"
+    assert post[2]["assignment_group"] == "Northern Infrastructure" and post[2]["urgency"] == "1"
+    assert patch[0] == "PATCH" and patch[1] == "/api/now/table/incident/s1" and patch[2]["state"] == "6"
+
+
+def test_aging_flags_overdue_by_priority_sla(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from vtl import aging
+    db = store.connect(tmp_path / "s.db")
+    r1 = store.start_run(db, "old")
+    a, b = f(asset="h", rule_id="CVE-A"), f(asset="h", rule_id="CVE-B")
+    store.record(db, r1, {"h"}, [a, b], {a.key: ("P1", "x"), b.key: ("P4", "x")})
+    later = datetime.now(timezone.utc) + timedelta(days=20)
+    items = {i["rule"]: i for i in aging.rows(db, {"h": "Ops"}, as_of=later)}
+    assert items["CVE-A"]["overdue"] and not items["CVE-B"]["overdue"]
+    assert "| Ops | 2 | 1 | 0 | 1 | 20 |" in aging.render(list(items.values()))

@@ -1,4 +1,4 @@
-"""CLI: python -m vtl scan --run before|after | triage | report | import-nessus | siem"""
+"""CLI: python -m vtl scan --run before|after | triage | report | import-nessus | assess-windows | servicenow | aging | siem"""
 
 import argparse
 import asyncio
@@ -6,7 +6,7 @@ import json
 import tomllib
 from pathlib import Path
 
-from . import baseline, nessus, portscan, registry, report, siem, store, trivy
+from . import aging, baseline, nessus, portscan, registry, report, servicenow, siem, store, trivy, windows
 from .prioritize import load_kev, prioritize
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -61,10 +61,36 @@ def import_nessus(path: Path, run_label: str, inventory: Path, db_path: Path) ->
     db = store.connect(db_path)
     run_id = store.start_run(db, run_label)
     prios = {f.key: prioritize(f, exposed.get(f.asset, False), kev) for f in found}
-    store.record(db, run_id, {h["name"] for h in hosts} | set(expected), found, prios)
+    store.record(db, run_id, {h["name"] for h in hosts} | set(expected), found, prios,
+                 sources={"nessus", "coverage"})
     creds = sum(h["credentialed"] for h in hosts)
     print(f"{run_label}: {len(hosts)} hosts ({creds} credentialed), {len(found)} findings, "
           f"{sum(p == 'P1' for p, _ in prios.values())} P1")
+
+
+def owner_map() -> dict[str, str]:
+    """Asset owner groups from the image inventory run and the Nessus host inventory."""
+    owners = json.loads((DATA / "owners.json").read_text()) if (DATA / "owners.json").exists() else {}
+    hosts = ROOT / "targets" / "nessus" / "inventory.toml"
+    owners.update({h["name"]: h.get("owner", "") for h in tomllib.loads(hosts.read_text())["host"]})
+    return owners
+
+
+def assess_windows(files: list[Path], run_label: str, db_path: Path) -> None:
+    kev = load_kev(DATA / "kev.json")
+    db = store.connect(db_path)
+    run_id = store.start_run(db, run_label)
+    hosts, found, results = set(), [], []
+    for f in files:
+        host, res, fnd = windows.evaluate(f)
+        hosts.add(host)
+        results += res
+        found += fnd
+    prios = {f.key: prioritize(f, False, kev) for f in found}
+    store.record(db, run_id, hosts, found, prios, sources={"windows-baseline"})
+    store.record_baseline(db, run_id, results)
+    passed = sum(r["status"] == "pass" for r in results)
+    print(f"{run_label}: {len(hosts)} Windows hosts, {passed}/{len(results)} checks pass, {len(found)} findings")
 
 
 def main() -> None:
@@ -81,6 +107,16 @@ def main() -> None:
     n.add_argument("--run", required=True)
     n.add_argument("--inventory", type=Path, default=ROOT / "targets" / "nessus" / "inventory.toml")
     n.add_argument("--db", type=Path, default=DATA / "nessus.db")
+    w = sub.add_parser("assess-windows")
+    w.add_argument("files", type=Path, nargs="+")
+    w.add_argument("--run", required=True)
+    w.add_argument("--db", type=Path, default=DATA / "nessus.db")
+    sn = sub.add_parser("servicenow")
+    sn.add_argument("--run", required=True)
+    sn.add_argument("--db", type=Path, default=DATA / "nessus.db")
+    sn.add_argument("--instance", required=True, help="https://<instance>.service-now.com; auth from SN_USER, SN_PASSWORD")
+    ag = sub.add_parser("aging")
+    ag.add_argument("--db", type=Path, default=DATA / "vtl.db")
     e = sub.add_parser("siem")
     e.add_argument("--run", required=True)
     e.add_argument("--db", type=Path, default=DATA / "vtl.db")
@@ -95,6 +131,14 @@ def main() -> None:
         print(triage.run(store.connect(DATA / "vtl.db"), args.limit))
     elif args.cmd == "import-nessus":
         import_nessus(args.file, args.run, args.inventory, args.db)
+    elif args.cmd == "assess-windows":
+        assess_windows(args.files, args.run, args.db)
+    elif args.cmd == "servicenow":
+        print(servicenow.sync(store.connect(args.db), args.run, args.instance, owner_map()))
+    elif args.cmd == "aging":
+        out = ROOT / "reports" / f"aging-{args.db.stem}.md"
+        out.write_text(aging.render(aging.rows(store.connect(args.db), owner_map())))
+        print(out)
     elif args.cmd == "siem":
         evts = siem.events(store.connect(args.db), args.run)
         out = args.out or DATA / "siem" / f"{args.db.stem}-{args.run}.jsonl"

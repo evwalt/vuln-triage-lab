@@ -48,8 +48,11 @@ def start_run(db: sqlite3.Connection, label: str) -> int:
 
 
 def record(db: sqlite3.Connection, run_id: int, assets: set[str], findings: list[Finding],
-           priorities: dict[str, tuple[str, str]]) -> None:
-    """Upsert this run's findings; close open findings on scanned assets that disappeared."""
+           priorities: dict[str, tuple[str, str]], sources: set[str] | None = None) -> None:
+    """Upsert this run's findings; close open findings on scanned assets that disappeared.
+
+    With sources, only findings from those scanners can be closed, so that one import
+    (for example Nessus) never closes another scanner's findings on the same host."""
     seen = set()
     for f in findings:
         seen.add(f.key)
@@ -63,7 +66,9 @@ def record(db: sqlite3.Connection, run_id: int, assets: set[str], findings: list
               priority=excluded.priority, priority_reason=excluded.priority_reason, fixed_run=NULL
         """, (f.key, f.asset, f.source, f.rule_id, f.severity, f.title, f.package, f.installed,
               f.fixed, f.detail, json.dumps(list(f.refs)), prio, reason, run_id, run_id))
-    for row in db.execute("SELECT key, asset FROM findings WHERE fixed_run IS NULL").fetchall():
+    for row in db.execute("SELECT key, asset, source FROM findings WHERE fixed_run IS NULL").fetchall():
+        if sources is not None and row["source"] not in sources:
+            continue
         if row["asset"] in assets and row["key"] not in seen:
             db.execute("UPDATE findings SET fixed_run = ? WHERE key = ?", (run_id, row["key"]))
     db.commit()

@@ -20,7 +20,10 @@ Scanners produce thousands of findings. The job is deciding which few to fix fir
 4. **Triages with AI** (`vtl/triage.py`) the P1 to P3 findings that have no vendor fix. Claude drafts a risk summary, the exploit precondition, a compensating control, and a recommended action. The API constrains the output to a JSON schema, and Pydantic validates it again before anything is stored. Output is a draft for an analyst, never an automatic exception.
 5. **Imports Tenable Nessus exports** (`vtl/nessus.py`, `python -m vtl import-nessus FILE --run LABEL`): reads `.nessus` (NessusClientData_v2) files into the same KEV prioritization and run tracking, one finding per CVE (or per plugin when no CVE is listed), skipping informational items. It also checks scan coverage against a host inventory (`targets/nessus/inventory.toml`) and records each gap as a finding: an inventoried host missing from the scan, a host scanned without credentials, or a host the scan found that no inventory lists (an unmanaged asset).
 6. **Exports to a SIEM** (`vtl/siem.py`, `python -m vtl siem --run LABEL [--url URL]`): writes one JSON event per finding that is new, still open, or closed in the run, with priority, KEV status, fix availability, and exception status, to a `.jsonl` file. With `--url`, it POSTs the events as NDJSON to an HTTP collector, with a bearer token from `VTL_SIEM_TOKEN`.
-7. **Reports** (`reports/report.md`): open findings by severity and priority, KEV count, fixable count, baseline compliance, closed and new findings since the last run, a per-asset table with owners, the P1 list, baseline evidence, draft triage, and exceptions awaiting approval.
+7. **Checks Windows hosts against a security baseline** (`scripts/collect-windows.ps1`, `vtl/windows.py`, `python -m vtl assess-windows FILE --run LABEL`): a read-only PowerShell script exports a host's password and lockout policy, Guest account, SMBv1, firewall profiles, RDP Network Level Authentication, LLMNR, Defender real-time protection, and BitLocker status. Nine CIS-style rules mapped to NIST SP 800-53 score the export, and each failure becomes a tracked finding that the next export verifies closed.
+8. **Opens and resolves ServiceNow incidents** (`vtl/servicenow.py`, `python -m vtl servicenow --run LABEL --instance URL`): one incident per P1 finding or coverage gap through the Table API, assigned to the asset owner's group with the finding key as its correlation ID. An incident is resolved only when a later run shows the finding gone, and reruns never open duplicates.
+9. **Reports aging against an SLA** (`vtl/aging.py`, `python -m vtl aging --db DB`): days open per finding, SLA by priority (P1 15 days, P2 30, P3 90, P4 180, this lab's policy), and overdue counts and the oldest finding by owner group.
+10. **Reports** (`reports/report.md`): open findings by severity and priority, KEV count, fixable count, baseline compliance, closed and new findings since the last run, a per-asset table with owners, the P1 list, baseline evidence, draft triage, and exceptions awaiting approval.
 
 ## Design decisions
 
@@ -63,6 +66,10 @@ Run on 2026-11-29 with Trivy 0.76.2 (vulnerability DB updated 2026-11-30 01:09 U
 
 Results change as the vulnerability database updates.
 
+### Windows baseline (synthetic export)
+
+`targets/windows/ws-north-12-before.json` and `-after.json` are **synthetic** exports in the shape `collect-windows.ps1` writes; the script is syntax-checked with PowerShell 7 but has not run on a real Windows host. Before: 2 of 9 checks pass (7 findings, including SMBv1 on, Public firewall off, no RDP NLA, BitLocker off). After hardening: 9 of 9 pass, and all 7 findings close.
+
 ### Nessus import and SIEM export (synthetic sample)
 
 `targets/nessus/sample-before.nessus` and `sample-after.nessus` are **synthetic** files in the Nessus v2 export format, written to exercise the importer. They are not output from a real Nessus scan. They model four Northern-site hosts (a Windows server, a Windows workstation, a Cisco switch, and a printer) with real CISA KEV CVEs. Run on 2026-12-01:
@@ -85,6 +92,7 @@ Results change as the vulnerability database updates.
 
 - AI triage has run through the Claude Code CLI, not the API path. In the 2026-11-30 run, 8 findings passed validation and 6 were rejected; the logged rejections were answers over the field length limits, which the API schema doesn't set, so Pydantic catches them.
 - No authenticated host scanning of its own, no agents. Windows endpoints and network devices appear only through imported Nessus exports, and the included exports are synthetic. Enterprise tools (Tenable, Defender, Tanium, Rapid7, Qualys, SCCM, Intune) do the scanning at scale.
+- The ServiceNow integration is tested against a local mock of the Table API, not a live instance.
 - The SIEM export is a JSON event feed tested against a local HTTP collector. It has not been connected to a live SIEM such as Microsoft Sentinel or Splunk.
 - The baseline is a hand-written subset mapped to NIST SP 800-53. It is not an official DISA STIG or CIS profile, and it does not consume SCAP content (no OpenSCAP).
 - Nmap runs as an unprivileged connect scan (`-sT`) on the lab range only. No SYN scans, OS detection, or NSE scripts.
