@@ -27,11 +27,11 @@ Scanners can produce thousands of findings. The lab identifies which findings ne
 9. **SLA aging.** The aging report (`vtl/aging.py`, `python -m vtl aging --db DB`) shows how many days each finding has been open, the overdue count by owner group, and each group's oldest finding. The lab's SLA is 15 days for P1, 30 for P2, 90 for P3, and 180 for P4.
 10. **Remediation reporting.** The report (`reports/report.md`) includes open findings by severity and priority, KEV and fixable counts, baseline compliance, closed and new findings since the last run, a per-asset table with owners, the P1 list, baseline evidence, draft triage, and exceptions awaiting approval.
 
-### Detection rules and alert tuning
+### Detection Rules and Alert Tuning
 
 The SIEM-style rules in `detections/rules.toml` evaluate the event feed from `vtl siem` for open CISA KEV findings, open high-priority findings, unapproved network services, scan coverage gaps, and new baseline failures. Each tuned rule retains its original version for comparison. `python -m vtl detect <feed.jsonl>...` runs both rule sets and verifies that the tuned rules alert on every open P1 finding. Each finding generates at most one alert, from the most severe matching rule.
 
-## Design decisions
+## Design Decisions
 
 - **Exploit activity takes precedence over severity.** CISA KEV status outranks CVSS. An actively exploited medium-severity finding takes precedence over a critical finding without known exploitation. Exposure and fix availability then guide the response.
 - **Findings without a fix need a compensating control.** A high-severity finding without a fixed version becomes P3 and is a candidate for a compensating control or a time-limited exception with a named approver.
@@ -39,7 +39,7 @@ The SIEM-style rules in `detections/rules.toml` evaluate the event feed from `vt
 - **Port scans stay within the lab.** The port scan is scoped to the lab range on localhost. Images come from a public registry.
 - **AI output is validated twice.** The API enforces the JSON response schema, and local validation rejects out-of-range values. The pipeline counts and skips refused or incomplete responses.
 
-## Getting started
+## Getting Started
 
 ### Prerequisites
 
@@ -48,7 +48,7 @@ The SIEM-style rules in `detections/rules.toml` evaluate the event feed from `vt
 - Optional `nmap` on PATH or configured with `NMAP=/path/to/nmap`
 - Network access to Docker Hub and cisa.gov
 
-### Install, run, and test
+### Install, Run, and Test
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
@@ -59,11 +59,11 @@ scripts/demo.sh                  # before scan, remediation, after scan, report
 
 `demo.sh` starts a cleartext HTTP service on the unapproved port at 127.0.0.1:8080 and scans the initial state. It stops the service and scans again after each image moves to its patched base and the dependency pins move to current releases.
 
-### Run AI triage
+### Run AI Triage
 
 Run `.venv/bin/python -m vtl triage` to generate triage drafts. The lab uses the Anthropic API when `ANTHROPIC_API_KEY` is set. Otherwise, it runs the Claude Code CLI (`claude -p` with the same JSON schema and no tools). The default model is `claude-opus-5-5`. Set `VTL_MODEL` to override it.
 
-### Run the Nessus import and SIEM export
+### Run the Nessus Import and SIEM Export
 
 ```sh
 .venv/bin/python -m vtl import-nessus targets/nessus/sample-before.nessus --run before
@@ -74,7 +74,7 @@ Run `.venv/bin/python -m vtl triage` to generate triage drafts. The lab uses the
 
 ## Results
 
-### Vulnerability scanning and remediation
+### Vulnerability Scanning and Remediation
 
 The 2026-11-29 run used Trivy 0.76.2 (vulnerability DB updated 2026-11-30 01:09 UTC) and Nmap 7.993 on macOS 13.7 (x86_64). It covered four assets, including two Debian images, one dependency manifest, and the lab host.
 
@@ -94,13 +94,13 @@ The 2026-11-29 run used Trivy 0.76.2 (vulnerability DB updated 2026-11-30 01:09 
 
 Results change as the vulnerability database updates.
 
-### Windows baseline assessment
+### Windows Baseline Assessment
 
 The synthetic fixtures `targets/windows/ws-north-12-before.json` and `-after.json` match the export format of `collect-windows.ps1`. The collector has passed a PowerShell 7 syntax check. Execution on a Windows host remains pending.
 
 Before hardening, 2 of 9 checks passed, producing 7 findings. These included enabled SMBv1, a disabled Public firewall profile, disabled RDP NLA, and disabled BitLocker. After hardening, 9 of 9 checks passed and all 7 findings closed.
 
-### Nessus import and SIEM export
+### Nessus Import and SIEM Export
 
 The synthetic importer fixtures `targets/nessus/sample-before.nessus` and `sample-after.nessus` use the Nessus v2 export format. They model four Northern-site hosts, including a Windows server, a Windows workstation, a Cisco switch, and a printer, and contain real CISA KEV CVEs. The results below are from 2026-12-01.
 
@@ -111,7 +111,7 @@ The synthetic importer fixtures `targets/nessus/sample-before.nessus` and `sampl
 | Coverage gaps | 3: one host never scanned, one uncredentialed, one unmanaged printer | 1: the unmanaged printer, still open until verified removed |
 | SIEM events | 10 new | 6 closed, 4 open |
 
-### Detection and alert tuning
+### Detection and Alert Tuning
 
 The alert counts below are recorded in `reports/detect.txt`.
 
@@ -122,7 +122,7 @@ The alert counts below are recorded in `reports/detect.txt`.
 
 Tuning narrowed the severity rule from “any open high or critical finding” to “open P1 or P2 finding with a fix available.” Unfixable and low-priority findings remain in the aging report, keeping the alert queue focused on findings that meet the tuned criteria.
 
-### AI triage validation
+### AI Triage Validation
 
 In the 2026-11-30 run, validation passed responses for 8 findings and caught 6 answers that exceeded field length limits.
 
