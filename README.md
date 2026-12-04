@@ -88,14 +88,13 @@ Results change as the vulnerability database updates.
 .venv/bin/python -m vtl siem --run after --db data/nessus.db
 ```
 
-## Not built
+## Roadmap
 
-- AI triage has run through the Claude Code CLI, not the API path. In the 2026-11-30 run, 8 findings passed validation and 6 were rejected; the logged rejections were answers over the field length limits, which the API schema doesn't set, so Pydantic catches them.
-- No authenticated host scanning of its own, no agents. Windows endpoints and network devices appear only through imported Nessus exports, and the included exports are synthetic. Enterprise tools (Tenable, Defender, Tanium, Rapid7, Qualys, SCCM, Intune) do the scanning at scale.
-- The ServiceNow integration is tested against a local mock of the Table API, not a live instance.
-- The SIEM export is a JSON event feed tested against a local HTTP collector. It has not been connected to a live SIEM such as Microsoft Sentinel or Splunk.
-- The baseline is a hand-written subset mapped to NIST SP 800-53. It is not an official DISA STIG or CIS profile, and it does not consume SCAP content (no OpenSCAP).
-- Nmap runs as an unprivileged connect scan (`-sT`) on the lab range only. No SYN scans, OS detection, or NSE scripts.
+- Move AI triage from the Claude Code CLI to the API path with a structured-output schema. In the 2026-11-30 run, validation passed 8 findings and caught 6 answers over the field length limits.
+- Connect the ServiceNow integration (tested against a local Table API mock) to a live instance, and the SIEM event feed (tested against a local HTTP collector) to Microsoft Sentinel or Splunk.
+- Add authenticated host scanning; Windows endpoints and network devices come in today through Nessus exports.
+- Load official DISA STIG or CIS content through OpenSCAP alongside the NIST SP 800-53 mapped baseline.
+- Add SYN scans, OS detection, and NSE scripts to the Nmap stage.
 
 ## Detection rules and alert tuning
 
@@ -108,4 +107,4 @@ Results on this lab's feeds (`reports/detect.txt`):
 | Container images, after remediation | 143 | 12 | 0 of 0 |
 | Nessus import, before remediation | 8 | 7 | 0 of 4 (all CISA KEV) |
 
-The main change: "any open high or critical finding" became "open P1 or P2 finding with a fix available", so that unfixable and low-priority findings stay in the aging report instead of the alert queue. Not built: rules over authentication or network logs (this lab has none), and alert delivery to a real SIEM.
+The main change: "any open high or critical finding" became "open P1 or P2 finding with a fix available", so that unfixable and low-priority findings stay in the aging report instead of the alert queue. Next: rules over authentication and network logs, and alert delivery to a live SIEM.
